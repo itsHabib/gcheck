@@ -1,5 +1,5 @@
 use crate::error::{GraphBuildError, PathError};
-use crate::io::{GraphInput, PathOutput};
+use crate::io::GraphInput;
 use crate::path::{Edge, Path};
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -238,8 +238,8 @@ impl Graph {
     /// let output = graph.path_output(&path);
     /// println!("{}", serde_json::to_string_pretty(&output)?);
     /// ```
-    pub fn path_output(&self, path: &Path) -> crate::path::PathOutput {
-        use crate::path::{EdgeOutput, PathOutput};
+    pub fn path_output(&self, path: &Path) -> crate::io::PathOutput {
+        use crate::io::{PathOutput, EdgeOutput};
 
         PathOutput {
             from: self.to_name[path.from.0 as usize].clone(),
@@ -291,6 +291,12 @@ impl TryFrom<GraphInput> for Graph {
                     from: edge.from,
                     to: edge.to,
                     latency_ms: edge.latency_ms,
+                });
+            }
+
+            if edge.from == edge.to {
+                return Err(GraphBuildError::SelfLoop {
+                    node: edge.from,
                 });
             }
 
@@ -494,5 +500,27 @@ mod tests {
     fn test_load_json_nonexistent_file() {
         let result = Graph::load_json("nonexistent_file.json");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_self_loop_detection() {
+        let input = GraphInput {
+            nodes: vec!["a".to_string(), "b".to_string()],
+            edges: vec![
+                EdgeInput {
+                    from: "a".to_string(),
+                    to: "a".to_string(), // Self-loop!
+                    latency_ms: 5.0,
+                },
+            ],
+        };
+        let result = Graph::try_from(input);
+        assert!(result.is_err());
+        match result {
+            Err(GraphBuildError::SelfLoop { node }) => {
+                assert_eq!(node, "a");
+            }
+            _ => panic!("Expected SelfLoop error"),
+        }
     }
 }

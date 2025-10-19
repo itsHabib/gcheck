@@ -30,22 +30,30 @@ pub(crate) struct EdgeInput {
     pub(crate) latency_ms: f32,
 }
 
+/// JSON-serializable path output with human-readable node names.
+///
+/// Suitable for CLI output and API responses.
 #[derive(Debug, Serialize)]
-pub(crate) struct PathOutput {
-    pub(crate) from: String,
-    pub(crate) to: String,
-    pub(crate) path: Vec<String>,
-    pub(crate) total_latency_ms: u32,
-    pub(crate) bottleneck: Option<EdgeOutput>,
+pub struct PathOutput {
+    /// Source node name
+    pub from: String,
+    /// Destination node name
+    pub to: String,
+    /// Sequence of node names from source to destination
+    pub path: Vec<String>,
+    /// Total latency in milliseconds
+    pub total_latency_ms: u32,
+    /// Edge with the highest latency (bottleneck)
+    pub bottleneck: Option<EdgeOutput>,
 }
 
-/// Represents a directed edge in the output path.
+/// JSON-serializable edge with human-readable node names.
 #[derive(Debug, Serialize)]
-pub(crate) struct EdgeOutput {
+pub struct EdgeOutput {
     /// Source node name
-    pub(crate) from: String,
+    pub from: String,
     /// Destination node name
-    pub(crate) to: String,
-    /// Edge weight/latency in milliseconds
-    pub(crate) latency_ms: u32,
+    pub to: String,
+    /// Edge latency in milliseconds
+    pub latency_ms: u32,
 }
