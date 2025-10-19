@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// JSON input format for a graph.
 ///
@@ -21,11 +21,31 @@ pub(crate) struct GraphInput {
 
 /// Represents a directed edge in the input graph.
 #[derive(Debug, Deserialize, Clone)]
-pub (crate) struct EdgeInput {
+pub(crate) struct EdgeInput {
     /// Source node name
     pub(crate) from: String,
     /// Destination node name
     pub(crate) to: String,
     /// Edge weight/latency in milliseconds
     pub(crate) latency_ms: f32,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct PathOutput {
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) path: Vec<String>,
+    pub(crate) total_latency_ms: u32,
+    pub(crate) bottleneck: Option<EdgeOutput>,
+}
+
+/// Represents a directed edge in the output path.
+#[derive(Debug, Serialize)]
+pub(crate) struct EdgeOutput {
+    /// Source node name
+    pub(crate) from: String,
+    /// Destination node name
+    pub(crate) to: String,
+    /// Edge weight/latency in milliseconds
+    pub(crate) latency_ms: u32,
 }

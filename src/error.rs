@@ -12,19 +12,23 @@ pub enum GraphBuildError {
     UnknownTo(String),
     /// An edge has a negative latency value
     #[error("negative latency on edge {from}->{to}: {latency_ms}")]
-    NegativeLatency { from: String, to: String, latency_ms: f32 },
+    NegativeLatency {
+        from: String,
+        to: String,
+        latency_ms: f32,
+    },
     /// A self-loop was detected (node pointing to itself)
     #[error("self loop detected on node {node}")]
-    SelfLoop{node: String},
+    SelfLoop { node: String },
 }
 
 /// Errors that can occur when finding a path through the graph.
 #[derive(thiserror::Error, Debug)]
-pub enum PathError{
+pub enum PathError {
     /// The specified node does not exist in the graph
     #[error("node not found: {0}")]
     NodeNotFound(String),
     /// No path exists between the source and destination nodes
     #[error("path not found {from}->{to}")]
-    PathNotFound{from: String, to: String},
+    PathNotFound { from: String, to: String },
 }

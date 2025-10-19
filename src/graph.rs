@@ -1,8 +1,8 @@
-use std::cmp::{Ordering, Reverse};
-use crate::input::GraphInput;
-use std::collections::{BinaryHeap, HashMap, HashSet};
 use crate::error::{GraphBuildError, PathError};
+use crate::io::{GraphInput, PathOutput};
 use crate::path::{Edge, Path};
+use std::cmp::{Ordering, Reverse};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 /// Internal node identifier
 #[derive(Clone, Debug, PartialEq, Eq, Copy)]
@@ -40,16 +40,14 @@ impl Graph {
     /// ```
     pub fn load_json(path: &str) -> anyhow::Result<Graph> {
         use anyhow::Context;
-        
-        let contents = std::fs::read_to_string(path)
-            .context(format!("Failed to read file: {}", path))?;
-        
-        let input: GraphInput = serde_json::from_str(&contents)
-            .context("Failed to parse JSON")?;
-        
-        let graph = Graph::try_from(input)
-            .context("Failed to build graph from input")?;
-        
+
+        let contents =
+            std::fs::read_to_string(path).context(format!("Failed to read file: {}", path))?;
+
+        let input: GraphInput = serde_json::from_str(&contents).context("Failed to parse JSON")?;
+
+        let graph = Graph::try_from(input).context("Failed to build graph from input")?;
+
         Ok(graph)
     }
 
@@ -73,26 +71,35 @@ impl Graph {
     /// println!("Cost: {}, Path: {:?}", path.cost, path.path);
     /// ```
     pub fn shortest_path(&self, from: &str, to: &str) -> Result<Path, PathError> {
-        let from_id = self.to_id.get(from)
+        let from_id = self
+            .to_id
+            .get(from)
             .ok_or_else(|| PathError::NodeNotFound(from.to_string()))?;
-        let to_id = self.to_id.get(to)
+        let to_id = self
+            .to_id
+            .get(to)
             .ok_or_else(|| PathError::NodeNotFound(to.to_string()))?;
-        
+
         let n = self.to_name.len();
         let mut distances = vec![u32::MAX; n];
-        let mut parents: Vec<Option<NodeId>>= vec![None; n];
+        let mut parents: Vec<Option<NodeId>> = vec![None; n];
         distances[from_id.0 as usize] = 0;
 
         let mut h = BinaryHeap::new();
-        h.push(Reverse(State{cost: 0, node: *from_id}));
+        h.push(Reverse(State {
+            cost: 0,
+            node: *from_id,
+        }));
 
-        while let Some(Reverse(State{cost, node})) = h.pop() {
+        while let Some(Reverse(State { cost, node })) = h.pop() {
             if node == *to_id {
                 let path = self.path(*to_id, &parents);
                 let cost = distances[node.0 as usize];
                 let bottleneck = self.bottleneck(&path);
 
-                return Ok(Path{
+                return Ok(Path {
+                    from: *from_id,
+                    to: *to_id,
                     path,
                     cost,
                     bottleneck,
@@ -110,7 +117,7 @@ impl Graph {
                     distances[neighbor.0 as usize] = new_cost;
                     parents[neighbor.0 as usize] = Some(node);
 
-                    h.push(Reverse(State{
+                    h.push(Reverse(State {
                         cost: new_cost,
                         node: neighbor.clone(),
                     }));
@@ -120,7 +127,7 @@ impl Graph {
 
         Err(PathError::PathNotFound {
             from: from.to_string(),
-            to: to.to_string()
+            to: to.to_string(),
         })
     }
 
@@ -165,20 +172,20 @@ impl Graph {
     /// // For path api → auth → db with edges (5ms, 3ms)
     /// // Returns Edge { from: "api", to: "auth", latency_ms: 5 }
     /// ```
-    fn bottleneck(&self, path: &Vec<NodeId>) -> Option<Edge>{
+    fn bottleneck(&self, path: &Vec<NodeId>) -> Option<Edge> {
         let mut max: u32 = 0;
         let mut e = None;
 
-        for i in 0..path.len()-1{
+        for i in 0..path.len() - 1 {
             let from = path[i];
-            let to = path[i+1];
+            let to = path[i + 1];
 
             for (neighbor, weight) in &self.adj[from.0 as usize] {
                 if neighbor.0 == to.0 && *weight > max {
                     max = *weight;
-                    e = Some(Edge{
-                        from: self.to_name[from.0 as usize].clone(),
-                        to:    self.to_name[to.0 as usize].clone(),
+                    e = Some(Edge {
+                        from,
+                        to,
                         latency_ms: max,
                     });
                     break;
@@ -213,6 +220,43 @@ impl Graph {
             .collect::<Vec<_>>()
             .join(" → ")
     }
+
+    /// Converts an internal Path to PathOutput with human-readable node names.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The path to convert
+    ///
+    /// # Returns
+    ///
+    /// PathOutput with node names instead of NodeIds, suitable for JSON serialization
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let path = graph.shortest_path("api", "db")?;
+    /// let output = graph.path_output(&path);
+    /// println!("{}", serde_json::to_string_pretty(&output)?);
+    /// ```
+    pub fn path_output(&self, path: &Path) -> crate::path::PathOutput {
+        use crate::path::{EdgeOutput, PathOutput};
+
+        PathOutput {
+            from: self.to_name[path.from.0 as usize].clone(),
+            to: self.to_name[path.to.0 as usize].clone(),
+            path: path
+                .path
+                .iter()
+                .map(|id| self.to_name[id.0 as usize].clone())
+                .collect(),
+            total_latency_ms: path.cost,
+            bottleneck: path.bottleneck.as_ref().map(|b| EdgeOutput {
+                from: self.to_name[b.from.0 as usize].clone(),
+                to: self.to_name[b.to.0 as usize].clone(),
+                latency_ms: b.latency_ms,
+            }),
+        }
+    }
 }
 
 impl TryFrom<GraphInput> for Graph {
@@ -229,7 +273,7 @@ impl TryFrom<GraphInput> for Graph {
 
             nodes.insert(n.to_string());
             to_name.push(n.to_string());
-            to_id.insert(n.clone(), NodeId((to_name.len()-1) as u32));
+            to_id.insert(n.clone(), NodeId((to_name.len() - 1) as u32));
         }
 
         let mut adj: Vec<Vec<(NodeId, u32)>> = vec![Vec::new(); nodes.len()];
@@ -243,23 +287,28 @@ impl TryFrom<GraphInput> for Graph {
             }
 
             if edge.latency_ms < 0.0 {
-                return Err(GraphBuildError::NegativeLatency { from: edge.from, to: edge.to, latency_ms: edge.latency_ms });
+                return Err(GraphBuildError::NegativeLatency {
+                    from: edge.from,
+                    to: edge.to,
+                    latency_ms: edge.latency_ms,
+                });
             }
 
-            let from = to_id.get(&edge.from)
+            let from = to_id
+                .get(&edge.from)
                 .expect("from node must exist: validated above");
-            let to = to_id.get(&edge.to)
+            let to = to_id
+                .get(&edge.to)
                 .expect("to node must exist: validated above");
 
             adj[from.0 as usize].push((to.clone(), edge.latency_ms as u32));
         }
 
-        Ok(Graph{
+        Ok(Graph {
             adj,
             to_name,
             to_id,
         })
-
     }
 }
 
@@ -288,15 +337,11 @@ impl PartialOrd for State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::{GraphInput, EdgeInput};
+    use crate::io::{EdgeInput, GraphInput};
 
     fn create_test_graph() -> Graph {
         let input = GraphInput {
-            nodes: vec![
-                "api".to_string(),
-                "auth".to_string(),
-                "db".to_string(),
-            ],
+            nodes: vec!["api".to_string(), "auth".to_string(), "db".to_string()],
             edges: vec![
                 EdgeInput {
                     from: "api".to_string(),
@@ -317,7 +362,7 @@ mod tests {
     fn test_shortest_path_simple() {
         let graph = create_test_graph();
         let path = graph.shortest_path("api", "db").unwrap();
-        
+
         assert_eq!(path.cost, 8);
         assert_eq!(path.path.len(), 3);
         assert_eq!(graph.format_path(&path), "api → auth → db");
@@ -327,7 +372,7 @@ mod tests {
     fn test_node_not_found() {
         let graph = create_test_graph();
         let result = graph.shortest_path("api", "nonexistent");
-        
+
         assert!(result.is_err());
         match result {
             Err(PathError::NodeNotFound(node)) => {
@@ -344,7 +389,7 @@ mod tests {
             edges: vec![],
         };
         let graph = Graph::try_from(input).unwrap();
-        
+
         let result = graph.shortest_path("a", "b");
         assert!(result.is_err());
         match result {
@@ -360,32 +405,56 @@ mod tests {
     fn test_bottleneck_identification() {
         let graph = create_test_graph();
         let path = graph.shortest_path("api", "db").unwrap();
-        
+
         assert!(path.bottleneck.is_some());
         let bottleneck = path.bottleneck.unwrap();
-        assert_eq!(bottleneck.from, "api");
-        assert_eq!(bottleneck.to, "auth");
+
+        let from_name = &graph.to_name[bottleneck.from.0 as usize];
+        let to_name = &graph.to_name[bottleneck.to.0 as usize];
+
+        assert_eq!(from_name, "api");
+        assert_eq!(to_name, "auth");
         assert_eq!(bottleneck.latency_ms, 5);
     }
 
     #[test]
     fn test_bottleneck_with_larger_graph() {
         let input = GraphInput {
-            nodes: vec!["a".to_string(), "b".to_string(), "c".to_string(), "d".to_string()],
+            nodes: vec![
+                "a".to_string(),
+                "b".to_string(),
+                "c".to_string(),
+                "d".to_string(),
+            ],
             edges: vec![
-                EdgeInput { from: "a".to_string(), to: "b".to_string(), latency_ms: 2.0 },
-                EdgeInput { from: "b".to_string(), to: "c".to_string(), latency_ms: 10.0 },
-                EdgeInput { from: "c".to_string(), to: "d".to_string(), latency_ms: 3.0 },
+                EdgeInput {
+                    from: "a".to_string(),
+                    to: "b".to_string(),
+                    latency_ms: 2.0,
+                },
+                EdgeInput {
+                    from: "b".to_string(),
+                    to: "c".to_string(),
+                    latency_ms: 10.0,
+                },
+                EdgeInput {
+                    from: "c".to_string(),
+                    to: "d".to_string(),
+                    latency_ms: 3.0,
+                },
             ],
         };
         let graph = Graph::try_from(input).unwrap();
         let path = graph.shortest_path("a", "d").unwrap();
-        
+
         assert!(path.bottleneck.is_some());
         let bottleneck = path.bottleneck.unwrap();
-        
-        assert_eq!(bottleneck.from, "b");
-        assert_eq!(bottleneck.to, "c");
+
+        let from_name = &graph.to_name[bottleneck.from.0 as usize];
+        let to_name = &graph.to_name[bottleneck.to.0 as usize];
+
+        assert_eq!(from_name, "b");
+        assert_eq!(to_name, "c");
         assert_eq!(bottleneck.latency_ms, 10);
     }
 
@@ -404,13 +473,13 @@ mod tests {
     #[test]
     fn test_load_json_file() {
         let graph = Graph::load_json("src/testdata/sample_graph.json").unwrap();
-        
+
         assert_eq!(graph.to_name.len(), 4);
         assert!(graph.to_id.contains_key("api"));
         assert!(graph.to_id.contains_key("auth"));
         assert!(graph.to_id.contains_key("db"));
         assert!(graph.to_id.contains_key("cache"));
-        
+
         let path = graph.shortest_path("api", "db").unwrap();
         assert!(path.cost > 0);
     }
