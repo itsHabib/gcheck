@@ -22,6 +22,37 @@ pub(crate) struct Graph {
 }
 
 impl Graph {
+    /// Loads a graph from a JSON file.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - Path to the JSON file containing graph data
+    ///
+    /// # Returns
+    ///
+    /// * `Ok(Graph)` - Successfully loaded and validated graph
+    /// * `Err` - If file cannot be read, JSON is invalid, or graph validation fails
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let graph = Graph::load_json("graph.json")?;
+    /// ```
+    pub fn load_json(path: &str) -> anyhow::Result<Graph> {
+        use anyhow::Context;
+        
+        let contents = std::fs::read_to_string(path)
+            .context(format!("Failed to read file: {}", path))?;
+        
+        let input: GraphInput = serde_json::from_str(&contents)
+            .context("Failed to parse JSON")?;
+        
+        let graph = Graph::try_from(input)
+            .context("Failed to build graph from input")?;
+        
+        Ok(graph)
+    }
+
     /// Finds the shortest path between two nodes using Dijkstra's algorithm.
     ///
     /// # Arguments
@@ -332,7 +363,6 @@ mod tests {
         
         assert!(path.bottleneck.is_some());
         let bottleneck = path.bottleneck.unwrap();
-        
         assert_eq!(bottleneck.from, "api");
         assert_eq!(bottleneck.to, "auth");
         assert_eq!(bottleneck.latency_ms, 5);
@@ -357,5 +387,43 @@ mod tests {
         assert_eq!(bottleneck.from, "b");
         assert_eq!(bottleneck.to, "c");
         assert_eq!(bottleneck.latency_ms, 10);
+    }
+
+    #[test]
+    fn test_load_json_from_embedded_data() {
+        let json = include_str!("testdata/simple_graph.json");
+        let input: GraphInput = serde_json::from_str(json).unwrap();
+        let graph = Graph::try_from(input).unwrap();
+
+        assert_eq!(graph.to_name.len(), 3);
+        assert!(graph.to_id.contains_key("a"));
+        assert!(graph.to_id.contains_key("b"));
+        assert!(graph.to_id.contains_key("c"));
+    }
+
+    #[test]
+    fn test_load_json_file() {
+        let graph = Graph::load_json("src/testdata/sample_graph.json").unwrap();
+        
+        assert_eq!(graph.to_name.len(), 4);
+        assert!(graph.to_id.contains_key("api"));
+        assert!(graph.to_id.contains_key("auth"));
+        assert!(graph.to_id.contains_key("db"));
+        assert!(graph.to_id.contains_key("cache"));
+        
+        let path = graph.shortest_path("api", "db").unwrap();
+        assert!(path.cost > 0);
+    }
+
+    #[test]
+    fn test_load_json_invalid_graph() {
+        let result = Graph::load_json("src/testdata/invalid_graph.json");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_load_json_nonexistent_file() {
+        let result = Graph::load_json("nonexistent_file.json");
+        assert!(result.is_err());
     }
 }
