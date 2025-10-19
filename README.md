@@ -71,6 +71,65 @@ Output:
 gcheck path -g graph.json -f api -t db
 ```
 
+### SLO Checking
+
+Check if a path meets a Service Level Objective (maximum latency):
+
+```bash
+gcheck slo --graph graph.json --from api --to db --max-latency 10
+```
+
+Output (when SLO is met):
+```
+SLO Check:
+  Route: api → auth → db
+  Actual Latency: 8ms
+  Max Allowed: 10ms
+  Status: ✓ PASS
+  Bottleneck: api → auth (5ms)
+```
+
+Output (when SLO is violated):
+```
+SLO Check:
+  Route: api → cache → db
+  Actual Latency: 15ms
+  Max Allowed: 10ms
+  Status: ✗ FAIL
+  Bottleneck: api → cache (12ms)
+```
+
+**Exit Codes:**
+- Exit 0 if SLO is met
+- Exit 3 if SLO is violated (path exists but too slow)
+- Exit 2 if no path exists
+
+### SLO Check with JSON
+
+```bash
+gcheck slo --graph graph.json --from api --to db --max-latency 10 --format json
+```
+
+Output:
+```json
+{
+  "slo_met": true,
+  "max_latency_ms": 10,
+  "actual_latency_ms": 8,
+  "path": {
+    "from": "api",
+    "to": "db",
+    "path": ["api", "auth", "db"],
+    "total_latency_ms": 8,
+    "bottleneck": {
+      "from": "api",
+      "to": "auth",
+      "latency_ms": 5
+    }
+  }
+}
+```
+
 ## Input Format
 
 `gcheck` reads directed graphs in JSON format:
@@ -99,6 +158,21 @@ gcheck path -g graph.json -f api -t db
 
 `gcheck` uses standard exit codes for automation:
 
-- `0` - Success, path found
+- `0` - Success (path found, SLO met)
 - `2` - No path exists between nodes
+- `3` - SLO violated (path exists but exceeds max latency)
 - `4` - Invalid input (bad file, invalid graph, missing node)
+
+### Using Exit Codes in CI/CD
+
+```bash
+# Check if path meets SLO
+gcheck slo -g graph.json -f api -t db --max-latency 100
+
+case $? in
+  0) echo "✓ SLO met" ;;
+  2) echo "✗ No path - CRITICAL" ; exit 1 ;;
+  3) echo "⚠ SLO violated - WARNING" ;;
+  4) echo "✗ Invalid input" ; exit 1 ;;
+esac
+```
