@@ -9,4 +9,17 @@ pub(crate) struct Path {
     pub(crate) path: Vec<NodeId>,
     /// Total latency in milliseconds
     pub(crate) cost: u32,
+    // Edge with the highest latency along the path
+    pub(crate) bottleneck: Option<Edge>,
+}
+
+
+/// Represents a directed edge in the graph with its latency.
+pub(crate) struct Edge {
+    /// Source node name
+    pub(crate) from: String,
+    /// Destination node name
+    pub(crate) to: String,
+    /// Edge latency/weight in milliseconds
+    pub(crate) latency_ms: u32,
 }

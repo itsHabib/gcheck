@@ -2,7 +2,7 @@ use std::cmp::{Ordering, Reverse};
 use crate::input::GraphInput;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use crate::error::{GraphBuildError, PathError};
-use crate::path::Path;
+use crate::path::{Edge, Path};
 
 /// Internal node identifier
 #[derive(Clone, Debug, PartialEq, Eq, Copy)]
@@ -57,9 +57,14 @@ impl Graph {
 
         while let Some(Reverse(State{cost, node})) = h.pop() {
             if node == *to_id {
+                let path = self.path(*to_id, &parents);
+                let cost = distances[node.0 as usize];
+                let bottleneck = self.bottleneck(&path);
+
                 return Ok(Path{
-                    path: self.reconstruct_path(*to_id, &parents),
-                    cost: distances[to_id.0 as usize],
+                    path,
+                    cost,
+                    bottleneck,
                 });
             }
 
@@ -98,7 +103,7 @@ impl Graph {
     /// # Returns
     ///
     /// A vector of NodeIds representing the path from source to destination
-    fn reconstruct_path(&self, start: NodeId, parents: &Vec<Option<NodeId>>) -> Vec<NodeId> {
+    fn path(&self, start: NodeId, parents: &Vec<Option<NodeId>>) -> Vec<NodeId> {
         let mut cur = Some(start);
         let mut path = Vec::new();
 
@@ -110,6 +115,47 @@ impl Graph {
         path.reverse();
 
         path
+    }
+
+    /// Identifies the bottleneck edge (highest latency) on a given path.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - Sequence of nodes representing a path through the graph
+    ///
+    /// # Returns
+    ///
+    /// * `Some(Edge)` - The edge with maximum latency on the path
+    /// * `None` - If the path has fewer than 2 nodes (no edges)
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// // For path api → auth → db with edges (5ms, 3ms)
+    /// // Returns Edge { from: "api", to: "auth", latency_ms: 5 }
+    /// ```
+    fn bottleneck(&self, path: &Vec<NodeId>) -> Option<Edge>{
+        let mut max: u32 = 0;
+        let mut e = None;
+
+        for i in 0..path.len()-1{
+            let from = path[i];
+            let to = path[i+1];
+
+            for (neighbor, weight) in &self.adj[from.0 as usize] {
+                if neighbor.0 == to.0 && *weight > max {
+                    max = *weight;
+                    e = Some(Edge{
+                        from: self.to_name[from.0 as usize].clone(),
+                        to:    self.to_name[to.0 as usize].clone(),
+                        latency_ms: max,
+                    });
+                    break;
+                }
+            }
+        }
+
+        e
     }
 
     /// Formats a path as a human-readable string with arrow separators.
@@ -277,5 +323,39 @@ mod tests {
             }
             _ => panic!("Expected PathNotFound error"),
         }
+    }
+
+    #[test]
+    fn test_bottleneck_identification() {
+        let graph = create_test_graph();
+        let path = graph.shortest_path("api", "db").unwrap();
+        
+        assert!(path.bottleneck.is_some());
+        let bottleneck = path.bottleneck.unwrap();
+        
+        assert_eq!(bottleneck.from, "api");
+        assert_eq!(bottleneck.to, "auth");
+        assert_eq!(bottleneck.latency_ms, 5);
+    }
+
+    #[test]
+    fn test_bottleneck_with_larger_graph() {
+        let input = GraphInput {
+            nodes: vec!["a".to_string(), "b".to_string(), "c".to_string(), "d".to_string()],
+            edges: vec![
+                EdgeInput { from: "a".to_string(), to: "b".to_string(), latency_ms: 2.0 },
+                EdgeInput { from: "b".to_string(), to: "c".to_string(), latency_ms: 10.0 },
+                EdgeInput { from: "c".to_string(), to: "d".to_string(), latency_ms: 3.0 },
+            ],
+        };
+        let graph = Graph::try_from(input).unwrap();
+        let path = graph.shortest_path("a", "d").unwrap();
+        
+        assert!(path.bottleneck.is_some());
+        let bottleneck = path.bottleneck.unwrap();
+        
+        assert_eq!(bottleneck.from, "b");
+        assert_eq!(bottleneck.to, "c");
+        assert_eq!(bottleneck.latency_ms, 10);
     }
 }
