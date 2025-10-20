@@ -12,6 +12,7 @@ pub(crate) struct NodeId(pub u32);
 /// The graph stores nodes as string names with integer-based internal
 /// representation. Edges are stored in adjacency lists with latency weights
 /// in milliseconds (as u32).
+#[derive(Clone)]
 pub(crate) struct Graph {
     /// Maps NodeId to node name
     pub(crate) to_name: Vec<String>,
@@ -221,6 +222,71 @@ impl Graph {
             .join(" → ")
     }
 
+    /// Apply modifications to create a simulation graph.
+    /// Returns a new Graph with modified/dropped edges.
+    ///
+    /// # Arguments
+    ///
+    /// * `overrides` - Edges to modify with new weights: (from, to, new_weight)
+    /// * `drop` - Edges to remove: (from, to)
+    ///
+    /// # Returns
+    ///
+    /// * `Ok(Graph)` - Modified graph with changes applied
+    /// * `Err(PathError::NodeNotFound)` - If any node in overrides/drops doesn't exist
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let modified = graph.with_modifications(
+    ///     &[("auth".to_string(), "db".to_string(), 200)],
+    ///     &[("api".to_string(), "cache".to_string())]
+    /// )?;
+    /// ```
+    pub fn with_modifications(
+        &self,
+        overrides: &[(String, String, u32)],
+        drop: &[(String, String)],
+    ) -> Result<Graph, PathError> {
+        let mut modified = self.clone();
+
+        // apply drops
+        for (from_name, to_name) in drop {
+            let from_id = self
+                .to_id
+                .get(from_name)
+                .ok_or_else(|| PathError::NodeNotFound(from_name.clone()))?;
+            let to_id = self
+                .to_id
+                .get(to_name)
+                .ok_or_else(|| PathError::NodeNotFound(to_name.clone()))?;
+
+            modified.adj[from_id.0 as usize].retain(|(neighbor, _)| neighbor.0 != to_id.0);
+        }
+
+        // apply weight overrides
+        for (from_name, to_name, new_weight) in overrides {
+            let from_id = self
+                .to_id
+                .get(from_name)
+                .ok_or_else(|| PathError::NodeNotFound(from_name.clone()))?;
+            let to_id = self
+                .to_id
+                .get(to_name)
+                .ok_or_else(|| PathError::NodeNotFound(to_name.clone()))?;
+
+            let adj_list = &mut modified.adj[from_id.0 as usize];
+            if let Some(edge) = adj_list
+                .iter_mut()
+                .find(|(neighbor, _)| neighbor.0 == to_id.0)
+            {
+                edge.1 = *new_weight;
+            }
+        }
+
+        Ok(modified)
+    }
+
     /// Converts an internal Path to PathOutput with human-readable node names.
     ///
     /// # Arguments
@@ -239,7 +305,7 @@ impl Graph {
     /// println!("{}", serde_json::to_string_pretty(&output)?);
     /// ```
     pub fn path_output(&self, path: &Path) -> crate::io::PathOutput {
-        use crate::io::{PathOutput, EdgeOutput};
+        use crate::io::{EdgeOutput, PathOutput};
 
         PathOutput {
             from: self.to_name[path.from.0 as usize].clone(),
@@ -295,9 +361,7 @@ impl TryFrom<GraphInput> for Graph {
             }
 
             if edge.from == edge.to {
-                return Err(GraphBuildError::SelfLoop {
-                    node: edge.from,
-                });
+                return Err(GraphBuildError::SelfLoop { node: edge.from });
             }
 
             let from = to_id
@@ -506,13 +570,11 @@ mod tests {
     fn test_self_loop_detection() {
         let input = GraphInput {
             nodes: vec!["a".to_string(), "b".to_string()],
-            edges: vec![
-                EdgeInput {
-                    from: "a".to_string(),
-                    to: "a".to_string(), // Self-loop!
-                    latency_ms: 5.0,
-                },
-            ],
+            edges: vec![EdgeInput {
+                from: "a".to_string(),
+                to: "a".to_string(), // Self-loop!
+                latency_ms: 5.0,
+            }],
         };
         let result = Graph::try_from(input);
         assert!(result.is_err());
@@ -521,6 +583,73 @@ mod tests {
                 assert_eq!(node, "a");
             }
             _ => panic!("Expected SelfLoop error"),
+        }
+    }
+
+    #[test]
+    fn test_with_modifications_override() {
+        let graph = create_test_graph();
+
+        let original_path = graph.shortest_path("api", "db").unwrap();
+        assert_eq!(original_path.cost, 8);
+        assert_eq!(graph.format_path(&original_path), "api → auth → db");
+
+        let modified = graph
+            .with_modifications(&[("auth".to_string(), "db".to_string(), 100)], &[])
+            .unwrap();
+
+        let new_path = modified.shortest_path("api", "db").unwrap();
+        assert_eq!(new_path.cost, 105); // api→auth (5) + auth→db (100)
+    }
+
+    #[test]
+    fn test_with_modifications_drop() {
+        let graph = Graph::load_json("src/testdata/sample_graph.json").unwrap();
+
+        // Original shortest path should be api → auth → db
+        let original_path = graph.shortest_path("api", "db").unwrap();
+        assert_eq!(graph.format_path(&original_path), "api → auth → db");
+
+        // Drop auth→db edge
+        let modified = graph
+            .with_modifications(&[], &[("auth".to_string(), "db".to_string())])
+            .unwrap();
+
+        // Path should change to go through cache
+        let new_path = modified.shortest_path("api", "db").unwrap();
+        assert_eq!(graph.format_path(&new_path), "api → cache → db");
+    }
+
+    #[test]
+    fn test_with_modifications_combined() {
+        let graph = Graph::load_json("src/testdata/sample_graph.json").unwrap();
+
+        let modified = graph
+            .with_modifications(
+                &[("api".to_string(), "cache".to_string(), 1)], // Make cache path faster
+                &[("auth".to_string(), "db".to_string())],      // Drop auth→db
+            )
+            .unwrap();
+
+        let new_path = modified.shortest_path("api", "db").unwrap();
+        assert_eq!(graph.format_path(&new_path), "api → cache → db");
+        assert!(new_path.cost < 5); // Should be much faster now
+    }
+
+    #[test]
+    fn test_with_modifications_invalid_node() {
+        let graph = create_test_graph();
+
+        // Try to override edge with non-existent node
+        let result =
+            graph.with_modifications(&[("api".to_string(), "nonexistent".to_string(), 100)], &[]);
+
+        assert!(result.is_err());
+        match result {
+            Err(PathError::NodeNotFound(node)) => {
+                assert_eq!(node, "nonexistent");
+            }
+            _ => panic!("Expected NodeNotFound error"),
         }
     }
 }

@@ -8,6 +8,7 @@
 
 - 🚀 **Fast shortest path finding** using Dijkstra's algorithm
 - 🔍 **Bottleneck detection** - identify the slowest edge on any path
+- 🧪 **Path simulation** - test "what-if" scenarios by modifying edge weights
 - 📊 **Multiple output formats** - human-readable text or JSON for scripting
 - ✅ **Graph validation** - catches invalid edges, self-loops, and missing nodes
 - 🎯 **Exit codes** - proper error codes for CI/CD integration
@@ -127,6 +128,91 @@ Output:
       "latency_ms": 5
     }
   }
+}
+```
+
+### Path Simulation
+
+Simulate "what-if" scenarios by modifying edge weights or dropping edges:
+
+```bash
+# Override edge weight
+gcheck simulate --graph graph.json --from api --to db --override "auth:db:100"
+```
+
+Output:
+```
+Simulation Results:
+
+Original Path:
+  Route: api → auth → db
+  Latency: 8ms
+  Bottleneck: api → auth (5ms)
+
+Modified Path:
+  Route: api → cache → db
+  Latency: 9ms
+  Bottleneck: api → cache (7ms)
+
+Impact: +1ms (slower)
+```
+
+**Override edge weights:**
+```bash
+# Single override
+gcheck simulate -g graph.json -f api -t db --override "auth:db:100"
+
+# Multiple overrides (comma-separated)
+gcheck simulate -g graph.json -f api -t db --override "auth:db:100,api:cache:50"
+```
+
+**Drop edges:**
+```bash
+# Drop a single edge
+gcheck simulate -g graph.json -f api -t db --drop "auth:db"
+
+# Drop multiple edges (comma-separated)
+gcheck simulate -g graph.json -f api -t db --drop "auth:db,api:cache"
+```
+
+**Combine overrides and drops:**
+```bash
+gcheck simulate -g graph.json -f api -t db \
+  --override "api:auth:10,cache:db:1" \
+  --drop "auth:cache"
+```
+
+**JSON output for scripting:**
+```bash
+gcheck simulate -g graph.json -f api -t db --override "auth:db:100" --format json
+```
+
+Output:
+```json
+{
+  "original": {
+    "from": "api",
+    "to": "db",
+    "path": ["api", "auth", "db"],
+    "total_latency_ms": 8,
+    "bottleneck": {
+      "from": "api",
+      "to": "auth",
+      "latency_ms": 5
+    }
+  },
+  "modified": {
+    "from": "api",
+    "to": "db",
+    "path": ["api", "cache", "db"],
+    "total_latency_ms": 9,
+    "bottleneck": {
+      "from": "api",
+      "to": "cache",
+      "latency_ms": 7
+    }
+  },
+  "latency_change_ms": 1
 }
 ```
 

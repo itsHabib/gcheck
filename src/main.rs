@@ -59,6 +59,33 @@ enum Commands {
         #[arg(long, value_enum, default_value = "text")]
         format: OutputFormat,
     },
+
+    /// Simulate path changes with modified edge weights
+    Simulate {
+        /// Path to graph JSON file
+        #[arg(short, long)]
+        graph: String,
+
+        /// Source node name
+        #[arg(short, long)]
+        from: String,
+
+        /// Destination node name
+        #[arg(short, long)]
+        to: String,
+
+        /// Override edge weights: from:to:weight (e.g., "api:auth:100")
+        #[arg(long = "override", value_delimiter = ',')]
+        overrides: Vec<String>,
+
+        /// Drop edges: from:to (e.g., "api:cache")
+        #[arg(long, value_delimiter = ',')]
+        drop: Vec<String>,
+
+        /// Output format
+        #[arg(long, value_enum, default_value = "text")]
+        format: OutputFormat,
+    },
 }
 
 #[derive(Clone, ValueEnum)]
@@ -92,6 +119,17 @@ fn main() {
             max_latency,
             format,
         } => run_check_slo(&graph, &from, &to, max_latency, format),
+        Commands::Simulate {
+            graph,
+            from,
+            to,
+            overrides,
+            drop,
+            format,
+        } => (
+            run_simulate(&graph, &from, &to, &overrides, &drop, format),
+            EXIT_SUCCESS,
+        ),
     };
 
     match result {
@@ -99,14 +137,12 @@ fn main() {
         Err(e) => {
             eprintln!("Error: {:#}", e);
 
-            // Determine exit code based on error type
-            let exit_code = if e.to_string().contains("No path")
-                || e.to_string().contains("PathNotFound")
-            {
-                EXIT_NO_PATH
-            } else {
-                EXIT_INVALID_INPUT
-            };
+            let exit_code =
+                if e.to_string().contains("No path") || e.to_string().contains("PathNotFound") {
+                    EXIT_NO_PATH
+                } else {
+                    EXIT_INVALID_INPUT
+                };
 
             process::exit(exit_code);
         }
@@ -114,16 +150,13 @@ fn main() {
 }
 
 fn run_path(graph_file: &str, from: &str, to: &str, format: OutputFormat) -> Result<()> {
-    // Load graph
     let graph = graph::Graph::load_json(graph_file)
         .context(format!("Failed to load graph from {}", graph_file))?;
 
-    // Find shortest path
     let path = graph
         .shortest_path(from, to)
         .context(format!("Failed to find path from {} to {}", from, to))?;
 
-    // Output based on format
     match format {
         OutputFormat::Text => print_text(&graph, &path),
         OutputFormat::Json => print_json(&graph, &path)?,
@@ -162,7 +195,6 @@ fn run_check_slo(
     max_latency: u32,
     format: OutputFormat,
 ) -> (Result<()>, i32) {
-    // Load graph
     let graph = match graph::Graph::load_json(graph_file)
         .context(format!("Failed to load graph from {}", graph_file))
     {
@@ -170,7 +202,6 @@ fn run_check_slo(
         Err(e) => return (Err(e), EXIT_INVALID_INPUT),
     };
 
-    // Find shortest path
     let path = match graph
         .shortest_path(from, to)
         .context(format!("Failed to find path from {} to {}", from, to))
@@ -179,7 +210,6 @@ fn run_check_slo(
         Err(e) => return (Err(e), EXIT_NO_PATH),
     };
 
-    // Check if SLO is met
     let slo_met = path.cost <= max_latency;
     let exit_code = if slo_met {
         EXIT_SUCCESS
@@ -187,7 +217,6 @@ fn run_check_slo(
         EXIT_SLO_VIOLATED
     };
 
-    // Output based on format
     let result = match format {
         OutputFormat::Text => {
             print_slo_text(&graph, &path, max_latency, slo_met);
@@ -232,7 +261,139 @@ fn print_slo_json(
         "path": path_output,
     });
 
-    let json = serde_json::to_string_pretty(&output).context("Failed to serialize output to JSON")?;
+    let json =
+        serde_json::to_string_pretty(&output).context("Failed to serialize output to JSON")?;
+    println!("{}", json);
+    Ok(())
+}
+
+fn run_simulate(
+    graph_file: &str,
+    from: &str,
+    to: &str,
+    overrides_raw: &[String],
+    drop_raw: &[String],
+    format: OutputFormat,
+) -> Result<()> {
+    let mut overrides = Vec::new();
+    for override_str in overrides_raw {
+        let parts: Vec<&str> = override_str.split(':').collect();
+        if parts.len() != 3 {
+            anyhow::bail!(
+                "Invalid override format '{}'. Expected 'from:to:weight'",
+                override_str
+            );
+        }
+        let weight = parts[2].parse::<u32>().context(format!(
+            "Invalid weight '{}' in override '{}'",
+            parts[2], override_str
+        ))?;
+        overrides.push((parts[0].to_string(), parts[1].to_string(), weight));
+    }
+
+    let mut drops = Vec::new();
+    for drop_str in drop_raw {
+        let parts: Vec<&str> = drop_str.split(':').collect();
+        if parts.len() != 2 {
+            anyhow::bail!("Invalid drop format '{}'. Expected 'from:to'", drop_str);
+        }
+        drops.push((parts[0].to_string(), parts[1].to_string()));
+    }
+
+    let graph = graph::Graph::load_json(graph_file)
+        .context(format!("Failed to load graph from {}", graph_file))?;
+
+    let original_path = graph
+        .shortest_path(from, to)
+        .context(format!("Failed to find path from {} to {}", from, to))?;
+
+    let modified_graph = graph
+        .with_modifications(&overrides, &drops)
+        .context("Failed to apply modifications to graph")?;
+
+    let new_path = modified_graph.shortest_path(from, to).context(format!(
+        "Failed to find path from {} to {} in modified graph",
+        from, to
+    ))?;
+
+    match format {
+        OutputFormat::Text => {
+            print_simulate_text(&graph, &modified_graph, &original_path, &new_path)
+        }
+        OutputFormat::Json => {
+            print_simulate_json(&graph, &modified_graph, &original_path, &new_path)?
+        }
+    }
+
+    Ok(())
+}
+
+fn print_simulate_text(
+    original_graph: &graph::Graph,
+    modified_graph: &graph::Graph,
+    original_path: &path::Path,
+    new_path: &path::Path,
+) {
+    println!("Simulation Results:");
+    println!();
+    println!("Original Path:");
+    println!("  Route: {}", original_graph.format_path(original_path));
+    println!("  Latency: {}ms", original_path.cost);
+
+    if let Some(bottleneck) = &original_path.bottleneck {
+        let from_name = &original_graph.to_name[bottleneck.from.0 as usize];
+        let to_name = &original_graph.to_name[bottleneck.to.0 as usize];
+        println!(
+            "  Bottleneck: {} → {} ({}ms)",
+            from_name, to_name, bottleneck.latency_ms
+        );
+    }
+
+    println!();
+    println!("Modified Path:");
+    println!("  Route: {}", modified_graph.format_path(new_path));
+    println!("  Latency: {}ms", new_path.cost);
+
+    if let Some(bottleneck) = &new_path.bottleneck {
+        let from_name = &modified_graph.to_name[bottleneck.from.0 as usize];
+        let to_name = &modified_graph.to_name[bottleneck.to.0 as usize];
+        println!(
+            "  Bottleneck: {} → {} ({}ms)",
+            from_name, to_name, bottleneck.latency_ms
+        );
+    }
+
+    println!();
+    let diff = new_path.cost as i64 - original_path.cost as i64;
+    let change = if diff > 0 {
+        format!("+{}ms (slower)", diff)
+    } else if diff < 0 {
+        format!("{}ms (faster)", diff)
+    } else {
+        "no change".to_string()
+    };
+    println!("Impact: {}", change);
+}
+
+fn print_simulate_json(
+    original_graph: &graph::Graph,
+    modified_graph: &graph::Graph,
+    original_path: &path::Path,
+    new_path: &path::Path,
+) -> Result<()> {
+    use serde_json::json;
+
+    let original_output = original_graph.path_output(original_path);
+    let new_output = modified_graph.path_output(new_path);
+
+    let output = json!({
+        "original": original_output,
+        "modified": new_output,
+        "latency_change_ms": new_path.cost as i64 - original_path.cost as i64,
+    });
+
+    let json =
+        serde_json::to_string_pretty(&output).context("Failed to serialize output to JSON")?;
     println!("{}", json);
     Ok(())
 }
